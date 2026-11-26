@@ -45,6 +45,36 @@ For a standalone flat-ground measurement, start [the flat-ground world](rover_de
 - [Excel run summary](demo_results/AstroQuark_Run_1.8.xlsx)
 - [Recorded telemetry](demo_results/astroquark_run.csv), [C verification of the recorded run](demo_results/verification.txt), and [original JSON verification](demo_results/verification.json)
 
+## How the lunar demo works
+
+The [Python recorder](scripts/record_astroquark_demo.py) reads simulation data through ROS 2, calculates motion values, and sends wheel speed commands. The [bridge configuration](rover_description/config/astroquark_demo_bridge.yaml) defines which messages pass between Gazebo and ROS 2 and in which direction.
+
+```mermaid
+flowchart TD
+    Gazebo["Gazebo simulation"] --> BridgeIn["ros_gz_bridge<br/>Gazebo to ROS 2"]
+
+    Main["main()<br/>Read run settings and start ROS 2"] --> Setup["LunarRecorder.__init__()<br/>Set up ROS 2 subscriptions and the speed publisher"]
+    Setup --> Record
+
+    BridgeIn -->|"/clock"| Clock["receive_clock()<br/>Store simulation time in seconds"]
+    BridgeIn -->|"/astroquark/reference_pose"| Pose["receive_pose()<br/>Store the rover's X, Y, Z position"]
+    BridgeIn -->|"/astroquark/joint_states"| Joints["receive_joints()<br/>Average the six wheel rotation rates by magnitude"]
+    BridgeIn -->|"/astroquark/imu"| Imu["receive_imu()<br/>Convert orientation to pitch in degrees"]
+
+    Clock --> Record
+    Pose --> Record
+    Joints --> Record
+    Imu --> Record
+
+    Record["record()<br/>Calculate speed and distance and choose a wheel command"] -.-> Ready["ready()<br/>Check data freshness and the command subscriber"]
+    Record --> Csv[("CSV<br/>Write one row per recorded sample")]
+    Record --> Send["publish_speed()<br/>Send the selected wheel speed"]
+    Send -->|"/astroquark/wheel_velocity"| BridgeOut["ros_gz_bridge<br/>ROS 2 to Gazebo"]
+    BridgeOut --> Controller["Gazebo JointController<br/>Apply the target speed to the wheel joints"]
+```
+
+The recorder estimates forward speed from the wheel rates and the wheel radius. It also calculates speed and distance from changes in the rover's Gazebo position. It logs both results with the IMU pitch for comparison. The route logic in `record()` uses the reference position to slow down near the ramp and the goal, then sends a zero-speed command at the end of the run.
+
 ## Target system architecture
 
 ROS 2 will carry commands and measurements between the simulator, engineering model, and mission software. The safety layer will be able to override a mission command when a direct hazard or missing critical measurement requires a stop.
